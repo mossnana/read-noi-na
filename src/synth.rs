@@ -8,6 +8,7 @@ use ort::session::builder::{AutoDevicePolicy, GraphOptimizationLevel};
 use ort::value::Tensor;
 use std::collections::HashMap;
 use std::iter;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 pub const SAMPLE_RATE: u32 = 24_000;
@@ -22,8 +23,6 @@ const SWITCH_PAUSE: f32 = 0.04;
 const THAI_LOUDNESS: f32 = 0.084;
 const LOUDEST_PEAK: f32 = 0.95;
 const CACHED_SAMPLES: usize = 32 * 1024 * 1024 / size_of::<f32>();
-static THAI_MODEL: &[u8] = include_bytes!("../assets/model.onnx");
-static ENGLISH_MODEL: &[u8] = include_bytes!("../assets/english.onnx");
 static ENGLISH_STYLES: &[u8] = include_bytes!("../assets/english-voice.bin");
 
 #[derive(Default)]
@@ -36,7 +35,7 @@ pub trait Voice {
     fn speak(&mut self, text: &str) -> Result<Speech>;
 }
 
-fn open_session(environment: &Environment, model: &[u8], threads: usize) -> Result<Session> {
+fn open_session(environment: &Environment, model: &Path, threads: usize) -> Result<Session> {
     Ok(Session::builder(environment)?
         .with_auto_device(AutoDevicePolicy::PreferCPU)
         .map_err(ort::Error::<()>::from)?
@@ -50,7 +49,7 @@ fn open_session(environment: &Environment, model: &[u8], threads: usize) -> Resu
         .map_err(ort::Error::<()>::from)?
         .with_intra_op_spinning(false)
         .map_err(ort::Error::<()>::from)?
-        .commit_from_memory(model)?)
+        .commit_from_file(model)?)
 }
 
 fn padded(sounds: &[u8]) -> Vec<i64> {
@@ -141,15 +140,17 @@ impl<S> Renderer<S> {
 
 pub struct EnglishVoice {
     environment: Environment,
+    model: PathBuf,
     renderer: Renderer<Session>,
     threads: usize,
     speed: f32,
 }
 
 impl EnglishVoice {
-    pub fn new(environment: &Environment, threads: usize, speed: f32) -> Self {
+    pub fn new(environment: &Environment, model: PathBuf, threads: usize, speed: f32) -> Self {
         Self {
             environment: environment.clone(),
+            model,
             renderer: Renderer::new(CACHED_SAMPLES),
             threads,
             speed,
@@ -159,7 +160,7 @@ impl EnglishVoice {
     fn speak(&self, sounds: &[u8]) -> Result<Audio> {
         self.renderer.render(
             sounds,
-            || open_session(&self.environment, ENGLISH_MODEL, self.threads),
+            || open_session(&self.environment, &self.model, self.threads),
             |session| {
                 let ids = padded(sounds);
                 let shape = [1usize, ids.len()];
@@ -206,12 +207,13 @@ pub struct ThaiVoice {
 impl ThaiVoice {
     pub fn new(
         environment: &Environment,
+        model: &Path,
         english: Arc<EnglishVoice>,
         lexicon: Arc<Lexicon>,
         speed: f32,
     ) -> Result<Self> {
         Ok(Self {
-            session: open_session(environment, THAI_MODEL, 1)?,
+            session: open_session(environment, model, 1)?,
             english,
             lexicon,
             speed,

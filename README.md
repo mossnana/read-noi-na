@@ -1,6 +1,6 @@
 # Read Noi Na (อ่านหน่อยนะ)
 
-Reads long Thai articles aloud in your terminal, and speaks the English words in them with an English voice. It is free, works offline, and has no length limit.
+Reads long Thai articles aloud in your terminal, and speaks the English words in them with an English voice. It is free, works offline after the first run, and has no length limit.
 
 ```
 ╭ Read Noi Na ─────────────────────────────────── article.txt ╮
@@ -17,17 +17,29 @@ Reads long Thai articles aloud in your terminal, and speaks the English words in
 
 ## Build
 
-You need Rust 1.92 or newer. The first build downloads ONNX Runtime; the finished program never uses the network. It is about 150 MB because both voices are built in.
+You need Rust 1.92 or newer. The first build downloads ONNX Runtime.
 
 | System | Also needed |
 |---|---|
 | macOS | `xcode-select --install` |
 | Windows | Visual Studio Build Tools with the C++ workload |
-| Linux | `sudo apt install build-essential pkg-config libasound2-dev` |
+| Linux | `sudo apt install build-essential pkg-config libasound2-dev libssl-dev` |
 
 ```
 cargo install --path .
 ```
+
+## First run
+
+The voice models are not in this repository or in the program. The first run downloads them from Hugging Face (about 127 MB), checks them, and keeps them here:
+
+| System | Folder |
+|---|---|
+| macOS | `~/Library/Application Support/read-noi-na/models` |
+| Windows | `%LOCALAPPDATA%\read-noi-na\models` |
+| Linux | `~/.local/share/read-noi-na/models` |
+
+After that the program never uses the network. For a computer without internet, copy this folder from one that has it. To download again, delete the folder.
 
 ## Use
 

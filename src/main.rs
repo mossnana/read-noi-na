@@ -2,6 +2,7 @@ mod chunk;
 mod english;
 mod g2p;
 mod input;
+mod models;
 mod normalize;
 mod pipeline;
 mod player;
@@ -35,7 +36,10 @@ const FAREWELL: Duration = Duration::from_millis(1500);
 const PLAIN_POLL: Duration = Duration::from_millis(20);
 
 #[derive(Parser)]
-#[command(version, about = "Reads long Thai articles aloud, fully offline")]
+#[command(
+    version,
+    about = "Reads long Thai articles aloud, offline after the first run"
+)]
 struct Cli {
     #[arg(help = "Text or Markdown file, or - for piped text")]
     file: Option<PathBuf>,
@@ -111,6 +115,7 @@ fn run(cli: &Cli) -> Result<bool> {
     if cli.from == 0 || cli.from > chunks.len() {
         bail!("--from must be between 1 and {}", chunks.len());
     }
+    let models = models::prepare()?;
     let wav = cli
         .save
         .as_ref()
@@ -137,9 +142,20 @@ fn run(cli: &Cli) -> Result<bool> {
     };
     let speed = cli.speed;
     let reader = lexicon.clone();
-    let english = Arc::new(EnglishVoice::new(&environment, english_threads(), speed));
+    let english = Arc::new(EnglishVoice::new(
+        &environment,
+        models.english,
+        english_threads(),
+        speed,
+    ));
     let pipeline = Arc::new(Pipeline::start(Arc::new(chunks), options, move || {
-        ThaiVoice::new(&environment, english.clone(), lexicon.clone(), speed)
+        ThaiVoice::new(
+            &environment,
+            &models.thai,
+            english.clone(),
+            lexicon.clone(),
+            speed,
+        )
     }));
     let interrupted = Arc::new(AtomicBool::new(false));
     let flag = interrupted.clone();
