@@ -1,13 +1,49 @@
+use crate::english::English;
 use crate::{normalize, syllable};
 use anyhow::{Context, Result, bail};
 use fst::Map;
 use nlpo3::tokenizer::{newmm::NewmmTokenizer, tokenizer_trait::Tokenizer};
 use regex::Regex;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 include!(concat!(env!("OUT_DIR"), "/vocab.rs"));
 static INDEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/lexicon.fst"));
 static SOUNDS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/lexicon.bin"));
+
+static ENGLISH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[A-Za-z]+(?:(?:['’._]|[,.;:!?]?\s+)[A-Za-z]+)*").unwrap());
+
+pub struct Table {
+    index: Map<&'static [u8]>,
+    sounds: &'static [u8],
+}
+
+impl Table {
+    pub fn new(index: &'static [u8], sounds: &'static [u8]) -> Result<Self> {
+        Ok(Self {
+            index: Map::new(index)?,
+            sounds,
+        })
+    }
+
+    pub fn get(&self, word: &str) -> Option<&'static [u8]> {
+        let packed = self.index.get(word)?;
+        let start = (packed >> 16) as usize;
+        Some(&self.sounds[start..start + (packed & 0xffff) as usize])
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Language {
+    Thai,
+    English,
+}
+
+pub struct Piece {
+    pub language: Language,
+    pub words: Vec<Word>,
+}
 
 pub struct Word {
     pub text: String,
@@ -16,13 +52,14 @@ pub struct Word {
 }
 
 pub struct Lexicon {
-    index: Map<&'static [u8]>,
+    table: Table,
+    english: English,
     tokenizer: NewmmTokenizer,
     thai_readings: HashMap<String, Vec<u8>>,
     latin_readings: Option<(Regex, HashMap<String, String>)>,
 }
 
-fn encode(symbols: &str) -> Vec<u8> {
+pub fn encode(symbols: &str) -> Vec<u8> {
     symbols
         .chars()
         .filter_map(|symbol| {
@@ -31,6 +68,14 @@ fn encode(symbols: &str) -> Vec<u8> {
                 .ok()
                 .map(|at| VOCAB[at].1)
         })
+        .collect()
+}
+
+pub fn decode(sounds: &[u8]) -> String {
+    sounds
+        .iter()
+        .filter_map(|id| VOCAB.iter().find(|(_, other)| other == id))
+        .map(|(symbol, _)| symbol)
         .collect()
 }
 
@@ -53,19 +98,22 @@ pub fn parse_readings(text: &str) -> Result<Vec<(String, String)>> {
 
 impl Lexicon {
     pub fn new(readings: &[(String, String)]) -> Result<Self> {
-        let index = Map::new(INDEX)?;
-        let words = index.stream().into_str_keys()?;
+        let table = Table::new(INDEX, SOUNDS)?;
+        let words = table.index.stream().into_str_keys()?;
         let mut lexicon = Self {
-            index,
+            table,
+            english: English::new()?,
             tokenizer: NewmmTokenizer::from_word_list(words),
             thai_readings: HashMap::new(),
             latin_readings: None,
         };
-        let (latin, thai): (Vec<_>, Vec<_>) = readings
-            .iter()
-            .partition(|(word, _)| word.chars().any(|c| c.is_ascii_alphanumeric()));
+        let (latin, thai): (Vec<_>, Vec<_>) = readings.iter().partition(|(word, reading)| {
+            word.chars()
+                .chain(reading.chars())
+                .any(|c| c.is_ascii_alphanumeric())
+        });
         for (word, reading) in thai {
-            let sounds = join(&lexicon.words(reading));
+            let sounds = join(&lexicon.thai(&normalize::normalize(reading)));
             lexicon.thai_readings.insert(word.clone(), sounds);
             lexicon.tokenizer.add_word(&[word]);
         }
@@ -98,9 +146,7 @@ impl Lexicon {
         if let Some(sounds) = self.thai_readings.get(word) {
             return Some(sounds);
         }
-        let packed = self.index.get(word)?;
-        let start = (packed >> 16) as usize;
-        Some(&SOUNDS[start..start + (packed & 0xffff) as usize])
+        self.table.get(word)
     }
 
     fn expand_repeats(&self, text: &str) -> String {
@@ -129,7 +175,7 @@ impl Lexicon {
         words.concat()
     }
 
-    pub fn words(&self, text: &str) -> Vec<Word> {
+    pub fn pieces(&self, text: &str) -> Vec<Piece> {
         let text = normalize::clean(text);
         let text = match &self.latin_readings {
             Some((pattern, table)) => pattern
@@ -140,7 +186,23 @@ impl Lexicon {
             None => text,
         };
         let text = normalize::normalize(&self.expand_repeats(&text));
-        self.segment(&text)
+        let mut pieces = Vec::new();
+        let mut at = 0;
+        for found in ENGLISH.find_iter(&text) {
+            pieces.push((Language::Thai, self.thai(&text[at..found.start()])));
+            pieces.push((Language::English, self.english.words(found.as_str())));
+            at = found.end();
+        }
+        pieces.push((Language::Thai, self.thai(&text[at..])));
+        pieces
+            .into_iter()
+            .filter(|(_, words)| words.iter().any(|word| !word.sounds.is_empty()))
+            .map(|(language, words)| Piece { language, words })
+            .collect()
+    }
+
+    fn thai(&self, text: &str) -> Vec<Word> {
+        self.segment(text)
             .into_iter()
             .filter(|token| token.chars().any(char::is_alphanumeric))
             .map(|token| {
@@ -203,10 +265,11 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    fn decode(sounds: &[u8]) -> String {
-        sounds
-            .iter()
-            .map(|id| VOCAB.iter().find(|(_, other)| other == id).unwrap().0)
+    fn words(lexicon: &Lexicon, text: &str) -> Vec<Word> {
+        lexicon
+            .pieces(text)
+            .into_iter()
+            .flat_map(|piece| piece.words)
             .collect()
     }
 
@@ -221,6 +284,14 @@ mod tests {
             &std::fs::read_to_string("tests/fixtures/reference.json").unwrap(),
         )
         .unwrap();
+        let spells_english = |case: &Value| {
+            case["text"]
+                .as_str()
+                .unwrap()
+                .contains(|c: char| c.is_ascii_alphabetic())
+        };
+        let cases: Vec<Value> = cases.into_iter().filter(|c| !spells_english(c)).collect();
+        assert!(cases.len() > 100);
         let mut mismatches = 0;
         for case in &cases {
             let expected: Vec<&str> = case["phonemes"]
@@ -229,8 +300,7 @@ mod tests {
                 .iter()
                 .filter_map(Value::as_str)
                 .collect();
-            let actual: Vec<String> = lexicon
-                .words(case["text"].as_str().unwrap())
+            let actual: Vec<String> = words(&lexicon, case["text"].as_str().unwrap())
                 .iter()
                 .filter(|word| word.known)
                 .map(|word| decode(&word.sounds))
@@ -258,7 +328,7 @@ mod tests {
     fn syllable_reader_agrees_with_the_dictionary() {
         let lexicon = lexicon();
         let (mut short, mut short_right, mut all, mut all_right) = (0, 0, 0, 0);
-        for word in lexicon.index.stream().into_str_keys().unwrap() {
+        for word in lexicon.table.index.stream().into_str_keys().unwrap() {
             if word.contains([' ', 'ๆ', 'ฯ', '.']) {
                 continue;
             }
@@ -281,19 +351,51 @@ mod tests {
     #[test]
     fn repeats_words_and_applies_readings() {
         let plain = lexicon();
-        let spoken = |lexicon: &Lexicon, text: &str| decode(&join(&lexicon.words(text)));
+        let spoken = |lexicon: &Lexicon, text: &str| decode(&join(&words(lexicon, text)));
         assert_eq!(spoken(&plain, "ต่างกันมาก ๆ"), spoken(&plain, "ต่างกันมากมาก"));
         let readings = parse_readings("Rust=รัสต์\nสมชัยโย = สมชาย\n").unwrap();
         let custom = Lexicon::new(&readings).unwrap();
         assert_eq!(spoken(&custom, "ภาษาrust"), spoken(&plain, "ภาษารัสต์"));
-        assert_ne!(spoken(&custom, "trusty"), spoken(&plain, "ทีรัสต์ทีวาย"));
+        assert_eq!(spoken(&custom, "trusty"), spoken(&plain, "trusty"));
+        let respelled = Lexicon::new(&parse_readings("Kubernetes=koo ber net eez").unwrap());
+        assert_eq!(
+            spoken(&respelled.unwrap(), "ใช้ Kubernetes"),
+            spoken(&plain, "ใช้ koo ber net eez")
+        );
         assert_eq!(spoken(&custom, "สมชัยโย"), spoken(&plain, "สมชาย"));
         assert!(parse_readings("broken").is_err());
     }
 
     #[test]
     fn ignores_text_without_speech() {
-        assert!(lexicon().words("*** --- !!! 🎉").is_empty());
-        assert!(lexicon().words("").is_empty());
+        assert!(lexicon().pieces("*** --- !!! 🎉").is_empty());
+        assert!(lexicon().pieces("").is_empty());
+    }
+
+    #[test]
+    fn separates_languages_and_keeps_phrases_whole() {
+        let lexicon = lexicon();
+        let split = |text: &str| -> Vec<(Language, usize)> {
+            lexicon
+                .pieces(text)
+                .iter()
+                .map(|piece| (piece.language, piece.words.len()))
+                .collect()
+        };
+        let languages = |text: &str| -> Vec<Language> {
+            split(text)
+                .into_iter()
+                .map(|(language, _)| language)
+                .collect()
+        };
+        use Language::{English, Thai};
+        assert_eq!(split("Domain-Driven Design"), [(English, 3)]);
+        assert_eq!(
+            languages("ใช้ Domain Driven Design กับทีม"),
+            [Thai, English, Thai]
+        );
+        assert_eq!(languages("Service ที่ดี"), [English, Thai]);
+        assert_eq!(languages("ภาษาไทยล้วน 30% ราคา 5 USD"), [Thai]);
+        assert_eq!(languages("ใช้serviceนี้"), [Thai, English, Thai]);
     }
 }

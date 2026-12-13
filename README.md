@@ -1,6 +1,6 @@
 # Read Noi Na (อ่านหน่อยนะ)
 
-Reads long Thai articles aloud in your terminal. It is free, works offline, and has no length limit.
+Reads long Thai articles aloud in your terminal, and speaks the English words in them with an English voice. It is free, works offline, and has no length limit.
 
 ```
 ╭ Read Noi Na ─────────────────────────────────── article.txt ╮
@@ -17,7 +17,7 @@ Reads long Thai articles aloud in your terminal. It is free, works offline, and 
 
 ## Build
 
-You need Rust 1.92 or newer. The first build downloads ONNX Runtime; the finished program never uses the network.
+You need Rust 1.92 or newer. The first build downloads ONNX Runtime; the finished program never uses the network. It is about 150 MB because both voices are built in.
 
 | System | Also needed |
 |---|---|
@@ -61,14 +61,17 @@ Accepted input: `.txt` and `.md` in UTF-8, UTF-16 or Windows-874.
 
 ## Fix a pronunciation
 
-Put one `word=Thai reading` per line in a file and pass it with `--dict`. Both Thai and English words work.
+Put one `word=reading` per line in a file and pass it with `--dict`. Both Thai and English words work. A Thai reading uses the Thai voice, and an English respelling uses the English voice.
 
 ```
 Rust=รัสต์
 Claude=คล็อด
+Kubernetes=koo ber net eez
 ```
 
-`--show-unknown` lists words missing from the built-in dictionary. English words without a reading are spelled letter by letter.
+`--show-unknown` lists words missing from the built-in dictionary. Unknown English names are sounded out from their spelling; only acronyms such as API are read letter by letter.
+
+A file made by `translate-noi-na --readings` contains Thai readings, so passing it with `--dict` makes those words use the Thai voice again. Leave it out to hear them in English.
 
 ## Options
 
@@ -77,5 +80,7 @@ Claude=คล็อด
 ## How it works
 
 The text is cut at natural pauses into chunks of about 110 characters. Several workers turn chunks into speech in parallel, and the results are put back in order and queued ahead of playback.
+
+Inside a chunk, Thai and English are spoken by separate models with a short pause at each switch. The English model loads only when the first English word appears. Recent English phrases are kept in a 32 MB cache, so repeated terms are not rendered twice.
 
 See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for the voice model and dictionary.

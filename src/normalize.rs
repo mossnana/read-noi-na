@@ -1,5 +1,5 @@
 use crate::tables::{
-    ABBREVIATIONS, DIGITS, EMAIL_WORDS, ENGLISH_WORDS, LATIN_UNITS, LETTERS, THAI_UNITS,
+    ABBREVIATIONS, CURRENCY_CODES, DIGITS, EMAIL_WORDS, LATIN_UNITS, LETTERS, THAI_UNITS,
 };
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
@@ -20,8 +20,8 @@ pattern!(RANGE, r"(\d)\s*[-–—]\s*(\d)");
 pattern!(DASH_CHAIN, r"\d+(?:-\d+){2,}");
 pattern!(LOOSE_DASH, r"[–—]");
 pattern!(
-    ENGLISH,
-    format!(r"(?i)(?-u:\b)({})(?-u:\b)", alternatives(ENGLISH_WORDS))
+    CURRENCY_CODE,
+    format!(r"(?i)(?-u:\b)({})(?-u:\b)", alternatives(CURRENCY_CODES))
 );
 pattern!(
     LATIN_UNIT,
@@ -44,7 +44,8 @@ pattern!(
 pattern!(SLASH_NUMBER, r"(\d)\s*/\s*(\d)");
 pattern!(NUMBER, r"(^|[\s(])?(-)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?");
 pattern!(ABBREVIATION, alternatives(ABBREVIATIONS));
-pattern!(LATIN, r"[A-Za-z]+");
+pattern!(CODE_PART, r"[A-Za-z]+|\d+");
+pattern!(LATIN_AND, r"([A-Za-z])\s*&\s*([A-Za-z])");
 pattern!(INVISIBLE, r"[\u{200b}-\u{200f}\u{2060}\u{feff}\u{00ad}]");
 
 fn alternatives(table: &[(&str, &str)]) -> String {
@@ -196,6 +197,63 @@ fn currency(found: &Captures) -> String {
     format!("{}{name}", &found[2])
 }
 
+fn english_number(digits: &str) -> String {
+    const SMALL: [&str; 20] = [
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+    ];
+    const TENS: [&str; 10] = [
+        "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ];
+    let spaced = |digits: &str| {
+        digits
+            .bytes()
+            .map(|digit| SMALL[usize::from(digit - b'0')])
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    match digits.parse::<usize>() {
+        Ok(value) if digits.len() == 2 && (10..20).contains(&value) => SMALL[value].to_string(),
+        Ok(value) if digits.len() == 2 && value >= 20 && value % 10 == 0 => {
+            TENS[value / 10].to_string()
+        }
+        Ok(value) if digits.len() == 2 && value > 20 => {
+            format!("{} {}", TENS[value / 10], SMALL[value % 10])
+        }
+        _ => spaced(digits),
+    }
+}
+
+fn code(text: &str) -> String {
+    CODE_PART
+        .find_iter(text)
+        .map(|part| match part.as_str() {
+            digits if digits.starts_with(|c: char| c.is_ascii_digit()) => english_number(digits),
+            letter if letter.len() == 1 => letter.to_ascii_uppercase(),
+            letters => letters.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("_")
+}
+
 pub fn clean(text: &str) -> String {
     INVISIBLE
         .replace_all(text, "")
@@ -215,7 +273,7 @@ pub fn normalize(text: &str) -> String {
         .collect();
     let text = URL.replace_all(&text, " ลิงก์ ");
     let text = EMAIL.replace_all(&text, email);
-    let text = ENGLISH.replace_all(&text, |f: &Captures| find(ENGLISH_WORDS, &f[1]));
+    let text = CURRENCY_CODE.replace_all(&text, |f: &Captures| find(CURRENCY_CODES, &f[1]));
     let text = LATIN_UNIT.replace_all(&text, |f: &Captures| {
         format!("{}{}", &f[1], find(LATIN_UNITS, &f[2]))
     });
@@ -223,6 +281,7 @@ pub fn normalize(text: &str) -> String {
         format!("{}{}", &f[1], find(THAI_UNITS, &f[2]))
     });
     let text = CURRENCY.replace_all(&text, currency);
+    let text = LATIN_AND.replace_all(&text, "$1 and $2");
     let text = text
         .replace('%', "เปอร์เซ็นต์")
         .replace("°C", "องศาเซลเซียส")
@@ -235,14 +294,13 @@ pub fn normalize(text: &str) -> String {
     let text = CLOCK.replace_all(&text, clock);
     let text = DOTTED_CLOCK.replace_all(&text, clock);
     let text = PHONE.replace_all(&text, |f: &Captures| spell(&f[0]));
-    let text = CODE.replace_all(&text, |f: &Captures| spell(&f[0]));
+    let text = CODE.replace_all(&text, |f: &Captures| code(&f[0]));
     let text = DASH_CHAIN.replace_all(&text, |f: &Captures| f[0].replace('-', " "));
     let text = RANGE.replace_all(&text, "${1}ถึง${2}");
     let text = SLASH_NUMBER.replace_all(&text, "$1 ทับ $2");
     let text = LOOSE_DASH.replace_all(&text, " ");
     let text = NUMBER.replace_all(&text, number);
     let text = ABBREVIATION.replace_all(&text, |f: &Captures| find(ABBREVIATIONS, &f[0]));
-    let text = LATIN.replace_all(&text, |f: &Captures| spell(&f[0]));
     text.replace(['-', '/'], " ")
 }
 
@@ -271,7 +329,10 @@ mod tests {
             ("$100", "หนึ่งร้อยดอลลาร์"),
             ("ห้อง 007", "ห้อง ศูนย์ศูนย์เจ็ด"),
             ("02-123-4567", "ศูนย์สอง หนึ่งสองสาม สี่ห้าหกเจ็ด"),
-            ("A10G", "เอหนึ่งศูนย์จี"),
+            ("A10G", "A_ten_G"),
+            ("ใช้ EC2 และ base64", "ใช้ EC_two และ base_sixty four"),
+            ("R&D", "R and D"),
+            ("Google", "Google"),
             ("และ/หรือ", "และ หรือ"),
             ("ดู https://example.com/a?b=1 นะ", "ดู  ลิงก์  นะ"),
         ] {
@@ -282,7 +343,7 @@ mod tests {
     #[test]
     fn survives_inputs_that_break_the_reference() {
         assert_eq!(normalize("1234567.5"), "หนึ่งสองสามสี่ห้าหกเจ็ดจุดห้า");
-        assert!(!normalize("application").contains("แอป"));
+        assert_eq!(normalize("application"), "application");
         assert!(!normalize("99999999999999999999999").is_empty());
         assert_eq!(normalize("กําหนด"), "กำหนด");
     }

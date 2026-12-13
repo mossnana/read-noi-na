@@ -84,40 +84,7 @@ pub const ABBREVIATIONS: &[(&str, &str)] = &[
     ("ฯพณฯ", "พะนะท่าน"),
 ];
 
-pub const ENGLISH_WORDS: &[(&str, &str)] = &[
-    ("thb", "บาท"),
-    ("usd", "ดอลลาร์"),
-    ("eur", "ยูโร"),
-    ("vat", "แวต"),
-    ("pin", "พิน"),
-    ("ram", "แรม"),
-    ("wifi", "ไวไฟ"),
-    ("otp", "โอทีพี"),
-    ("covid", "โควิด"),
-    ("fifa", "ฟีฟ่า"),
-    ("line", "ไลน์"),
-    ("facebook", "เฟซบุ๊ก"),
-    ("instagram", "อินสตาแกรม"),
-    ("amazon", "อมาซอน"),
-    ("twitter", "ทวิตเตอร์"),
-    ("google", "กูเกิล"),
-    ("youtube", "ยูทูบ"),
-    ("tiktok", "ติ๊กต็อก"),
-    ("gmail", "จีเมล"),
-    ("hotmail", "ฮอตเมล"),
-    ("email", "อีเมล"),
-    ("com", "คอม"),
-    ("net", "เน็ต"),
-    ("app", "แอป"),
-    ("lazada", "ลาซาด้า"),
-    ("shopee", "ช้อปปี้"),
-    ("grab", "แกร็บ"),
-    ("uber", "อูเบอร์"),
-    ("whatsapp", "วอทส์แอป"),
-    ("paypal", "เพย์พาล"),
-    ("promptpay", "พร้อมเพย์"),
-    ("truemoney", "ทรูมันนี่"),
-];
+pub const CURRENCY_CODES: &[(&str, &str)] = &[("thb", "บาท"), ("usd", "ดอลลาร์"), ("eur", "ยูโร")];
 
 pub const LATIN_UNITS: &[(&str, &str)] = &[
     ("km", "กิโลเมตร"),

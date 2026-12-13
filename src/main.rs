@@ -1,4 +1,5 @@
 mod chunk;
+mod english;
 mod g2p;
 mod input;
 mod normalize;
@@ -25,7 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{fs, panic, thread};
-use synth::ThaiVoice;
+use synth::{EnglishVoice, ThaiVoice};
 use ui::plain::Plain;
 use ui::{Action, Look, Screen};
 use wav::WavFile;
@@ -60,7 +61,7 @@ struct Cli {
     #[arg(
         long,
         value_name = "FILE",
-        help = "Custom readings, one word=Thai reading per line"
+        help = "Custom readings, one word=reading per line"
     )]
     dict: Option<PathBuf>,
     #[arg(long, help = "List words that were not in the dictionary")]
@@ -83,6 +84,11 @@ fn parse_speed(text: &str) -> Result<f32, String> {
 fn default_jobs(saving: bool) -> usize {
     let cores = thread::available_parallelism().map_or(2, usize::from);
     (cores / 2).clamp(1, if saving { 4 } else { 2 })
+}
+
+fn english_threads() -> usize {
+    let cores = thread::available_parallelism().map_or(2, usize::from);
+    (cores / 4).clamp(1, 4)
 }
 
 fn file_name(path: &Path) -> String {
@@ -131,8 +137,9 @@ fn run(cli: &Cli) -> Result<bool> {
     };
     let speed = cli.speed;
     let reader = lexicon.clone();
+    let english = Arc::new(EnglishVoice::new(&environment, english_threads(), speed));
     let pipeline = Arc::new(Pipeline::start(Arc::new(chunks), options, move || {
-        ThaiVoice::new(&environment, lexicon.clone(), speed)
+        ThaiVoice::new(&environment, english.clone(), lexicon.clone(), speed)
     }));
     let interrupted = Arc::new(AtomicBool::new(false));
     let flag = interrupted.clone();
