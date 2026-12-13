@@ -1,0 +1,30 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - run: rustup update stable && rustup default stable && rustup component add clippy
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - shell: bash
+        run: |
+          ./target/release/read-noi-na tests/fixtures/article.txt --save speech.wav --no-play --stats
+          test "$(wc -c < speech.wav)" -gt 1000000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: read-noi-na-${{ runner.os }}
+          path: |
+            target/release/read-noi-na
+            target/release/read-noi-na.exe
+            speech.wav
